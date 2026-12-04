@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "probabilistic-sql-engine"
 version = "0.1.0"
-description = "Offline exact query evaluation for tuple-independent probabilistic databases"
+description = "SQL queries and answer probabilities for tuple-independent databases"
 readme = "README.md"
 license = {file = "LICENSE"}
 requires-python = ">=3.9"

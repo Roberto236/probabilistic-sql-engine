@@ -15,6 +15,7 @@ expansion on its most frequent variable. Worst-case cost is exponential.
 from collections import Counter
 from typing import Callable, Dict, FrozenSet, Iterable, List, Tuple
 
+from .probability import independent_union
 from .query import ConjunctiveQuery, find_matches
 from .table import Database, RowVar
 
@@ -102,10 +103,7 @@ def dnf_probability(dnf: DNF, prob: Callable[[RowVar], float]) -> float:
         else:
             parts = _components(f)
             if len(parts) > 1:
-                miss = 1.0
-                for part in parts:
-                    miss *= 1.0 - p(part)
-                result = 1.0 - miss
+                result = independent_union(p(part) for part in parts)
             else:
                 common = frozenset.intersection(*f)
                 if common:

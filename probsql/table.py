@@ -87,6 +87,8 @@ class Table:
                 header = [h.strip() for h in next(reader)]
             except StopIteration:
                 raise SchemaError("%s: empty CSV file" % path) from None
+            if len(set(header)) != len(header):
+                raise SchemaError("%s: duplicate column names in CSV header" % path)
             if prob_column not in header:
                 raise SchemaError("%s: missing probability column %r" % (path, prob_column))
             p_idx = header.index(prob_column)

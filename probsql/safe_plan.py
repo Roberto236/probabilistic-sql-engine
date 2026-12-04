@@ -23,6 +23,7 @@ from collections import defaultdict
 from typing import Dict, List, Tuple
 
 from .errors import UnsafeQueryError
+from .probability import independent_union
 from .query import ConjunctiveQuery, Const, Term, Var, find_matches, hierarchy_violation
 from .table import Database
 
@@ -93,10 +94,7 @@ def _probability(goals: List[Subgoal]) -> float:
         return result
 
     if len(goals) == 1 and not _variables(goals[0]):
-        miss = 1.0
-        for _, p in goals[0][1]:
-            miss *= 1.0 - p
-        return 1.0 - miss
+        return independent_union(p for _, p in goals[0][1])
 
     roots = frozenset.intersection(*(_variables(g) for g in goals))
     if not roots:
@@ -112,12 +110,12 @@ def _probability(goals: List[Subgoal]) -> float:
             groups[vals[first]].append((vals, p))
         by_value.append(groups)
     domain = set(by_value[0]).intersection(*by_value[1:])
-    miss = 1.0
+    probabilities = []
     for value in domain:
         grounded = [_substitute((terms, groups[value]), root, value)
                     for (terms, _), groups in zip(goals, by_value)]
-        miss *= 1.0 - _probability(grounded)
-    return 1.0 - miss
+        probabilities.append(_probability(grounded))
+    return independent_union(probabilities)
 
 
 def safe_probabilities(cq: ConjunctiveQuery, db: Database) -> Dict[tuple, float]:

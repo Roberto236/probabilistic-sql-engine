@@ -50,6 +50,21 @@ def test_duplicate_rows_are_independent_events():
     assert evaluate("SELECT a FROM R", db).probabilities[(1,)] == pytest.approx(0.75)
 
 
+@pytest.mark.parametrize("method", ["safe", "lineage", "enumerate"])
+@pytest.mark.parametrize("values", [[(1,), (2,)], [(1,), (1,)]])
+def test_tiny_positive_probabilities_are_preserved(method, values):
+    db = Database([Table("R", ["a"], values, [1e-20, 2e-20])])
+    result = evaluate("SELECT EXISTS (SELECT * FROM R)", db, method=method)
+    assert result.probability == pytest.approx(3e-20, rel=1e-14, abs=0)
+
+
+def test_csv_rejects_duplicate_probability_columns(tmp_path):
+    path = tmp_path / "duplicate.csv"
+    path.write_text("a,prob,prob\n1,0.5,0.7\n")
+    with pytest.raises(SchemaError, match="duplicate column"):
+        Table.from_csv(str(path), "R")
+
+
 @pytest.mark.parametrize("sql, message", [
     ("SELECT a FROM Missing", "unknown table"),
     ("SELECT z FROM R", "unknown column"),

@@ -1,51 +1,25 @@
 # probabilistic-sql-engine
 
-An offline Python query engine for **tuple-independent probabilistic databases**:
-every row of every table exists independently with its own probability, and a
-query returns each answer tuple together with the exact probability that it is
-an answer.
+This is a small query engine for databases where each row has a probability
+of existing. Rows are independent events. A query returns each answer tuple
+with the probability that it appears in the result.
 
-Status: early foundation (v0.1.0). Exact evaluation works today with three
-methods: safe plans for hierarchical queries, lineage + Shannon expansion,
-and possible-world enumeration for small inputs. The scalable methods for
-unsafe queries (OBDDs, Monte Carlo) are not built yet; see the
-[Roadmap](#roadmap).
+The current version (0.1.0) calculates exact probabilities using safe plans,
+lineage with Shannon expansion, or possible-world enumeration on small
+inputs. These are exact algorithms subject to floating-point rounding.
+Decision diagrams and Monte Carlo are planned for larger unsafe queries.
 
-## What is implemented
+## Getting started
 
-- **SQL subset** (`probsql/sql.py`): tokenizer and recursive-descent parser for
-  `SELECT [DISTINCT] cols | * FROM t1 [AS a], t2 ... [WHERE c1 AND c2 ...]`,
-  where each condition is `col = col` or `col = constant` (numbers or
-  `'strings'`), and Boolean queries `SELECT EXISTS (SELECT ...)`. The AST
-  prints back to canonical SQL.
-- **Conjunctive queries** (`probsql/query.py`): SQL is compiled against the
-  schema into a conjunctive query such as `Q(S.b) :- R(R.a), S(R.a, S.b)`.
-  Answers use set semantics, so `DISTINCT` is always implied.
-- **Tables** (`probsql/table.py`): built in Python or loaded from CSV with a
-  `prob` column. Numeric-looking CSV cells become int/float.
-- **Lineage** (`probsql/lineage.py`): each answer gets a minimized monotone DNF
-  over row variables `(table, row_index)`. Its exact probability is computed by
-  splitting into independent parts, factoring out shared variables, and
-  otherwise using Shannon expansion. This is exact but exponential in the worst case.
-- **Possible-world enumeration** (`probsql/enumerate.py`): the reference
-  semantics. It refuses inputs with more than 20 relevant uncertain rows by default.
-- **Safe plans** (`probsql/safe_plan.py`): the Dalvi-Suciu hierarchy test for
-  self-join-free conjunctive queries and an evaluator built from independent
-  join (product) and independent project (`1 - prod(1 - p)`). Non-hierarchical
-  queries (for example `R(x), S(x,y), T(y)`) and self-joins are refused with
-  `UnsafeQueryError`.
-- **Synthetic data** (`probsql/generator.py`): seeded random hierarchical or
-  arbitrary queries and small random databases.
-
-## Install
-
-Requires Python 3.9+ and numpy (pytest for the tests). Everything runs offline.
+You'll need Python 3.9+ and numpy. From this directory, install the package
+and pytest with:
 
 ```bash
-pip install -e .            # or: pip install -r requirements.txt
+python -m pip install -e '.[test]'
 ```
 
-## Usage
+`requirements.txt` lists the same dependencies. After installation,
+everything runs offline on a CPU.
 
 ```python
 from probsql import Database, Table, evaluate
@@ -55,56 +29,87 @@ db = Database([
     Table("S", ["a", "b"], [(1, 1), (1, 2), (2, 2)], probs=[0.4, 0.6, 0.9]),
 ])
 result = evaluate("SELECT DISTINCT S.b FROM R, S WHERE R.a = S.a", db)
-print(result.method)        # 'safe'
+print(result.method)  # safe
 for answer, p in result.rows():
-    print(answer, p)        # (2,) 0.741, then (1,) ~0.2
+    print(answer, p)  # (2,) 0.741, then (1,) about 0.2
 ```
 
-`evaluate(..., method=...)` accepts `"safe"`, `"lineage"`, `"enumerate"` or
-`"auto"`. The default, `"auto"`, uses a safe plan when one exists. Otherwise it
-enumerates possible worlds if there are at most 20 relevant uncertain rows, and
-raises `UnsafeQueryError` if there are more. `compute_lineage` and
-`format_dnf` expose the lineage formulas.
+The engine uses set semantics: `DISTINCT` is implied even when omitted. A
+Boolean query uses `SELECT EXISTS (SELECT ...)`; its result is available as
+`result.probability`.
 
-Command line (CSV files need a `prob` column; samples are in `examples/`):
+## Choosing an evaluator
+
+`evaluate(..., method=...)` accepts:
+
+| Method | What it does |
+|---|---|
+| `safe` | Uses independent joins and projections for hierarchical queries without self-joins; raises `UnsafeQueryError` otherwise. |
+| `lineage` | Builds a monotone DNF for each answer and evaluates it exactly by decomposition and Shannon expansion. Worst-case time is exponential. |
+| `enumerate` | Sums over possible worlds, with a default limit of 20 relevant uncertain rows. |
+| `auto` | Tries a safe plan, then enumeration within that limit; raises `UnsafeQueryError` if neither is available. |
+
+`auto` does not try lineage after the enumeration limit is reached. Choose
+`method="lineage"` explicitly if you want that potentially expensive calculation.
+`compute_lineage` and `format_dnf` expose the formulas behind the answers.
+
+Self-joins work with lineage and enumeration. The safe planner currently
+refuses every self-join; that is a limitation of this planner rather than a
+claim that every such query is hard.
+
+## SQL and CSV input
+
+The parser supports `SELECT [DISTINCT] columns` or `SELECT *`, comma-separated
+`FROM` items with optional aliases, and `WHERE` equalities joined by `AND`.
+Equality operands can be columns, numbers or quoted strings. The outer
+`SELECT EXISTS (...)` form is also supported. There are no aggregates,
+inequalities, `OR`, negation or other nested subqueries.
+
+CSV files need a `prob` column, with one probability in [0, 1] per row.
+Other cells that look numeric become numbers, so `1` and `'1'` are distinct
+query constants. Duplicate-valued rows remain independent row events.
 
 ```bash
 python -m probsql --csv R=examples/R.csv --csv S=examples/S.csv --csv T=examples/T.csv \
     --query "SELECT EXISTS (SELECT * FROM R, S, T WHERE R.a = S.a AND S.b = T.b)"
 ```
 
-## Correctness check
+The main modules are `sql` (parsing), `query` (schema resolution and joins),
+`table` (data and CSV), `lineage`, `safe_plan` and `enumerate` (evaluation),
+and `generator` (seeded synthetic cases).
+
+## Checking the results
 
 ```bash
-python -m pytest                     # full test suite
-python -m probsql --reference-check  # 200 random cases; --trials/--seed/--max-uncertain
+python -m pytest
+python -m probsql --reference-check
 ```
 
-The reference check generates random databases with at most 15 uncertain rows.
-On hierarchical queries it checks that safe-plan and lineage probabilities
-match possible-world enumeration to within 1e-12. On arbitrary queries it
-checks the lineage method the same way and confirms that the planner refuses
-exactly the non-hierarchical ones. The tests also check the vectorized
-enumerator against literal world-by-world evaluation, classify a list of known
-safe and unsafe queries, and check that parsed queries print back to the same SQL.
+The reference command runs 200 seeded cases with at most 15 uncertain rows.
+It compares lineage and, where available, safe-plan probabilities with
+vectorized possible-world enumeration to an absolute tolerance of 1e-12.
+Use `--trials`, `--seed` and `--max-uncertain` to change the cases.
 
-## Limitations
+The tests separately compare vectorized enumeration with literal evaluation
+in each possible world, classify known safe and unsafe queries, check parser
+round trips, and cover self-joins and tiny positive probabilities. The
+command's random cases complement those tests; they do not prove correctness
+for every query shape.
 
-- Safe-plan evaluation runs the recursion separately for each answer, using
-  plain Python loops. It is exact but not optimized for large tables.
-- Only equality conjunctions. There are no inequalities, `OR`, negation,
-  aggregates or nested subqueries other than the outer `EXISTS`.
-- `1` and `'1'` are different constants. CSV cells that look numeric become numbers.
+Safe evaluation currently finds candidate answers with a plain Python join,
+then evaluates the recursion for each answer. Large joins can be expensive
+even when a safe plan exists. The enumeration row limit bounds the number of
+worlds; it does not bound the work needed to construct derivations first.
 
-## Roadmap
+## Work still to do
 
-Not implemented yet:
+The next exact evaluator will compile lineage into ordered binary decision
+diagrams (OBDDs), with variable-ordering heuristics and measurements of time
+and diagram size. Karp-Luby Monte Carlo will provide an approximate fallback
+when compilation exceeds a resource budget, with stated relative-error and
+failure-probability targets for positive answers.
 
-1. **OBDD compilation of lineage** with variable-ordering heuristics, reporting
-   compile time and diagram size, for exact evaluation of unsafe queries.
-2. **Karp-Luby Monte Carlo estimator** for DNF lineage, used as a fallback
-   when the OBDD grows too large, with (epsilon, delta) guarantees.
-3. **100,000-row synthetic benchmark** on unsafe queries, comparing OBDD
-   compilation with Karp-Luby by the time each needs to reach 1% relative error.
-4. **Self-joins**: safe plans currently refuse any query that uses the same
-   relation twice. Lineage and enumeration already handle self-joins correctly.
+The planned 100,000-row benchmark will compare those methods on unsafe
+queries and report lineage size as well as input size. Safe-plan support for
+some self-joins is another possible extension. None of these additions is
+implemented yet.
