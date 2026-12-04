@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "probabilistic-sql-engine"
+version = "0.1.0"
+description = "Offline exact query evaluation for tuple-independent probabilistic databases"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["probsql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
